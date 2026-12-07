@@ -1,0 +1,71 @@
+# Every push to a personal branch (abhijit or alok):
+#   1. runs the tests and release checks, and
+#   2. opens a pull request into main (or reuses the open one) and asks the
+#      other person to review it.
+# Merging into main stays a human decision.
+name: Auto pull request to main
+
+on:
+  push:
+    branches: [abhijit, alok]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: auto-pr-${{ github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Tests and release checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/check-release.mjs
+
+  open-pr:
+    name: Open or update pull request
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Create pull request if needed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          AHEAD=$(git rev-list --count origin/main..origin/"$BRANCH")
+          if [ "$AHEAD" -eq 0 ]; then
+            echo "$BRANCH has no commits that main doesn't already have. Nothing to open."
+            exit 0
+          fi
+
+          EXISTING=$(gh pr list --repo "$REPO" --head "$BRANCH" --base main --state open --json url --jq '.[0].url // empty')
+          if [ -n "$EXISTING" ]; then
+            echo "Pull request already open, and it now includes the new commits: $EXISTING"
+            exit 0
+          fi
+
+          case "$BRANCH" in
+            abhijit) AUTHOR="Abhijit"; REVIEWER="AlokSinha506" ;;
+            alok)    AUTHOR="Alok";    REVIEWER="abhijitkarmakar403" ;;
+            *)       AUTHOR="$BRANCH"; REVIEWER="" ;;
+          esac
+
+          COMMITS=$(git log --no-merges --format='- %s (%h)' origin/main..origin/"$BRANCH" | head -30)
+          BODY=$(printf 'Automatic pull request from the **%s** branch (%s).\n\n### Commits\n%s\n\nThe "Tests and release checks" result appears below. Review, then merge when it is green.\n' "$BRANCH" "$AUTHOR" "$COMMITS")
+          TITLE="$AUTHOR: $(git log -1 --format=%s origin/"$BRANCH")"
+
+          URL=$(gh pr create --repo "$REPO" --base main --head "$BRANCH" --title "$TITLE" --body "$BODY")
+          echo "Opened $URL"
+          if [ -n "$REVIEWER" ]; then
+            gh pr edit "$URL" --repo "$REPO" --add-reviewer "$REVIEWER" || echo "Could not request a review from $REVIEWER (they may not have accepted the invite yet)."
+          fi

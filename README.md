@@ -6,6 +6,34 @@ which flight is really the better choice.
 
 Plain HTML, CSS and JavaScript plus one small serverless API. No build step, no npm dependencies.
 
+## Working together (Abhijit and Alok)
+
+Each of us has a personal branch. Work there and push there; never push straight to `main`.
+
+| Person | Branch |
+| --- | --- |
+| Abhijit | `abhijit` |
+| Alok | `alok` |
+
+```bash
+git clone https://github.com/abhijitkarmakar403/tripfarelens.git
+cd tripfarelens
+git checkout abhijit        # or: git checkout alok
+
+# daily loop
+git pull origin main        # pick up whatever was merged
+# ...make changes...
+npm run check               # tests + release checks
+git add -A && git commit -m "Describe the change"
+git push                    # pushes to your branch
+```
+
+**Every push to `abhijit` or `alok` automatically** (see `.github/workflows/auto-pr.yml`):
+1. runs the tests and release checks on GitHub, and
+2. opens a pull request into `main` and asks the other person to review it. If one is already open, the new commits just join it.
+
+The other person reviews, and whoever is ready clicks **Merge**. After a merge, both run `git pull origin main` on their own branch.
+
 ## How a traveler uses it
 
 1. **Search**: enter From/To (type a city, pick the airport), dates, travelers and bags, then press **Search flights**.
