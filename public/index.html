@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TripFareLens — Compare two flights door to door</title>
+  <meta name="description" content="Free flight comparison: add bags, seats, airport transport, travel time and connection risk to two quotes and see which flight is really the better choice.">
+  <link rel="canonical" href="https://tripfarelens.com/">
+  <meta property="og:title" content="TripFareLens — Which flight is really cheaper?">
+  <meta property="og:description" content="Compare two flight quotes including bags, seats, ground transport, travel time and connection risk.">
+  <meta property="og:url" content="https://tripfarelens.com/">
+  <meta property="og:type" content="website">
+  <meta name="theme-color" content="#1d4ed8">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/styles.css">
+</head>
+<body>
+  <a class="skip" href="#compare">Skip to the comparison</a>
+  <header class="site-header">
+    <div class="wrap header-row">
+      <a class="brand" href="./" aria-label="TripFareLens home">
+        <img src="assets/favicon.svg" alt="" width="28" height="28"> TripFareLens
+      </a>
+      <nav class="nav" aria-label="Main">
+        <a href="./#compare" aria-current="page">Compare</a>
+        <a href="guides/">Guides</a>
+        <a href="privacy.html">Privacy</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero">
+      <div class="wrap">
+        <h1>Find flights, then see which one is really the better choice.</h1>
+        <p class="lede">Search a route, pick two flights, and TripFareLens adds bags, seats, airport transport, overnight costs, door-to-door time and connection risk, so you can see what the cheaper fare actually saves you.</p>
+        <p class="hero-note">Free. Your comparison stays in your browser.</p>
+      </div>
+    </section>
+
+    <div class="wrap" id="compare">
+      <section class="card trip" aria-labelledby="trip-h">
+        <div class="card-head">
+          <h2 id="trip-h">1. Search flights</h2>
+          <div class="head-actions">
+            <button type="button" class="btn ghost" id="load-example">Load example</button>
+            <button type="button" class="btn ghost" id="reset-all">Start over</button>
+          </div>
+        </div>
+        <div class="grid trip-grid">
+          <label class="field"><span>From (airport or city)</span>
+            <input id="trip-from" data-trip="from" data-ac="dl-trip-from" list="dl-trip-from" type="text" placeholder="JFK" autocomplete="off"><datalist id="dl-trip-from"></datalist></label>
+          <label class="field"><span>To</span>
+            <input id="trip-to" data-trip="to" data-ac="dl-trip-to" list="dl-trip-to" type="text" placeholder="DEL" autocomplete="off"><datalist id="dl-trip-to"></datalist></label>
+          <label class="field"><span>Departure date</span>
+            <input id="trip-date" data-trip="date" type="date"></label>
+          <label class="field"><span>Return date <em>optional</em></span>
+            <input id="trip-ret" data-trip="ret" type="date"></label>
+          <label class="field"><span>Travelers</span>
+            <input data-trip="travelers" type="number" min="1" max="12" step="1" inputmode="numeric" value="1"></label>
+          <label class="field"><span>Checked bags for the group</span>
+            <input data-trip="checkedBags" type="number" min="0" max="30" step="1" inputmode="numeric" placeholder="0"></label>
+          <label class="field"><span>Currency</span>
+            <select data-trip="currency"><option value="USD">US dollars ($)</option><option value="INR">Indian rupees (₹)</option></select></label>
+          <label class="field"><span>Budget for the group <em>optional</em></span>
+            <input data-trip="budget" type="number" min="0" step="1" inputmode="decimal" placeholder="—"></label>
+          <label class="field"><span>Value of 1 hour, per traveler <em>optional</em></span>
+            <input data-trip="valueOfTimePerHour" type="number" min="0" step="1" inputmode="decimal" placeholder="—">
+            <small>Leave blank and we'll show the break-even instead.</small></label>
+        </div>
+        <div class="notice info" id="fx-notice" hidden></div>
+        <details class="rides" id="rides" data-needs-api hidden>
+          <summary>Estimate airport rides from your addresses <em>optional</em></summary>
+          <div class="grid rides-grid">
+            <label class="field"><span>Where you're leaving from</span>
+              <input data-trip="homeAddress" type="text" maxlength="200" placeholder="e.g. Edison, NJ 08817" autocomplete="off"></label>
+            <label class="field"><span>Where you're going at the destination</span>
+              <input data-trip="destAddress" type="text" maxlength="200" placeholder="e.g. Saket, New Delhi" autocomplete="off"></label>
+          </div>
+          <div class="import-actions">
+            <button type="button" class="btn ghost small" id="estimate-rides">Estimate rides for both flights</button>
+            <span class="muted small" id="rides-status">Fills ride time and an approximate ride-hail cost for each flight's airports. You can edit the numbers afterwards.</span>
+          </div>
+          <p class="muted small" style="margin:8px 0 0">Addresses are sent to our server and to OpenStreetMap only to calculate the route. They aren't stored.</p>
+        </details>
+        <div class="search-row">
+          <button type="button" class="btn primary big" id="search-btn">Search flights</button>
+          <label class="checkbox"><input data-trip="direct" type="checkbox"> Nonstop only</label>
+          <p class="muted small" id="search-note">Shows recent prices on this route. Pick two flights to compare, or enter your own quotes in step 2.</p>
+        </div>
+      </section>
+
+      <section class="search-results" id="search-results" aria-live="polite" hidden>
+        <div class="sr-head">
+          <div><h2 class="section-title" id="sr-title" style="margin:0">Flights</h2><p class="muted small" id="sr-sub" style="margin:2px 0 0"></p></div>
+          <div class="sr-sort" role="tablist" aria-label="Sort results">
+            <button type="button" class="tab" data-sort="best" aria-selected="true">Best</button>
+            <button type="button" class="tab" data-sort="cheapest" aria-selected="false">Cheapest</button>
+            <button type="button" class="tab" data-sort="fastest" aria-selected="false">Fastest</button>
+          </div>
+        </div>
+        <div class="date-strip" id="date-strip"></div>
+        <div class="sr-layout">
+          <aside class="card sr-filters" id="sr-filters" aria-label="Filters"></aside>
+          <div class="sr-list" id="sr-list"></div>
+        </div>
+      </section>
+
+      <h2 class="section-title">2. The two flights you're considering</h2>
+      <p class="muted section-sub">Filled in from your search, or enter your own quotes. Add bags, seats and airport rides so the comparison is complete. Costs are for the whole itinerary; blank fields count as zero.</p>
+      <div class="quotes" id="quotes"></div>
+
+      <section class="results" id="results" aria-live="polite" aria-labelledby="results-h">
+        <h2 class="section-title" id="results-h">3. The comparison</h2>
+        <div id="results-body"></div>
+      </section>
+    </div>
+  </main>
+
+  <div class="compare-tray" id="compare-tray" hidden>
+    <div class="wrap"><span id="tray-text"></span><span class="tray-actions"><button type="button" class="btn ghost small" id="tray-clear">Clear</button><button type="button" class="btn primary" id="tray-compare" disabled>Compare these 2</button></span></div>
+  </div>
+
+  <div class="verdict-bar" id="verdict-bar" hidden>
+    <div class="wrap"><span id="verdict-bar-text"></span> <a href="#results">See details ↓</a></div>
+  </div>
+
+  <footer class="site-footer">
+    <div class="wrap footer-row">
+      <p>© <span id="year">2026</span> TripFareLens. Results are estimates from the numbers you enter. Always confirm fares, bag rules and visa requirements with the airline before booking.</p>
+      <nav aria-label="Footer"><a href="guides/">Guides</a> · <a href="privacy.html">Privacy &amp; disclosure</a></nav>
+    </div>
+    <div class="wrap"><p class="sources" id="data-sources" hidden>Data: airport search and recent prices from Aviasales (Travelpayouts) · exchange rates from <a href="https://frankfurter.dev" rel="noopener">Frankfurter</a> (ECB) · maps and routes © <a href="https://www.openstreetmap.org/copyright" rel="noopener">OpenStreetMap contributors</a>, OSRM (<a href="https://www.openstreetmap.org/fixthemap" rel="noopener">fix the map</a>) · delay history from AeroDataBox.</p></div>
+  </footer>
+
+  <div id="debug-panel" class="debug" hidden></div>
+
+  <script src="assets/site.config.js"></script>
+  <script src="assets/calc.js"></script>
+  <script src="assets/import.js"></script>
+  <script src="assets/api.js"></script>
+  <script src="assets/app.js"></script>
+</body>
+</html>

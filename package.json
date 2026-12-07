@@ -1,0 +1,13 @@
+{
+  "name": "tripfarelens",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Compare two flight quotes door to door: bags, seats, ground transport, time and connection risk.",
+  "scripts": {
+    "start": "node scripts/serve.mjs",
+    "test": "node --test tests/calc.test.cjs tests/import.test.cjs tests/api.test.mjs",
+    "demo": "node scripts/serve.mjs --demo",
+    "check": "node scripts/check-release.mjs"
+  },
+  "engines": { "node": ">=18" }
+}

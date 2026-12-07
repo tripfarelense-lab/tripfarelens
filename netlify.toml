@@ -1,0 +1,43 @@
+# Netlify deployment for tripfarelens.com (free tier).
+# Static site in public/, API in netlify/functions/. No build step.
+[build]
+  publish = "public"
+  functions = "netlify/functions"
+  command = ""
+
+# --- Keep the branded domain as the only public address ---------------------
+# After adding tripfarelens.com as the primary domain in Netlify, the default
+# *.netlify.app address and www both 301-redirect to it.
+# If you pick a different Netlify site name, update the first rule.
+[[redirects]]
+  from = "https://tripfarelens.netlify.app/*"
+  to = "https://tripfarelens.com/:splat"
+  status = 301
+  force = true
+
+[[redirects]]
+  from = "https://www.tripfarelens.com/*"
+  to = "https://tripfarelens.com/:splat"
+  status = 301
+  force = true
+
+[[redirects]]
+  from = "/*"
+  to = "/404.html"
+  status = 404
+
+# --- Headers ----------------------------------------------------------------
+# All live data goes through our own /api function, so the page only talks to 'self'.
+# Umami Cloud hosts are allowed for the optional free analytics.
+# If you set analytics.endpoint in public/assets/site.config.js, add its origin to connect-src.
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Content-Security-Policy = "default-src 'self'; script-src 'self' https://cloud.umami.is; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://cloud.umami.is https://api-gateway.umami.dev; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    X-Content-Type-Options = "nosniff"
+    Permissions-Policy = "geolocation=(), camera=(), microphone=()"
+
+# Deploy previews stay out of search results because every page declares a
+# canonical URL on https://tripfarelens.com. Turn off deploy previews in Netlify
+# if you don't use them.
