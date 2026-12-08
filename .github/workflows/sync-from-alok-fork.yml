@@ -1,0 +1,84 @@
+# Keeps this repository's main up to date with Alok's fork
+# (AlokSinha506/tripfarelens), which is the copy the live site deploys from.
+#
+# Runs every hour and on demand (Actions → "Sync main from Alok's fork" → Run workflow).
+#  - Alok's main has new commits on top of ours → fast-forward our main to match.
+#  - The two have diverged                    → push his main to the
+#    `sync-from-alok` branch and open a pull request into main for review.
+#  - Already identical                       → do nothing.
+#
+# Needs one repository secret, ALOK_FORK_TOKEN: a fine-grained token created by
+# Alok with read-only "Contents" access to AlokSinha506/tripfarelens only.
+# Without the secret the workflow skips quietly.
+name: Sync main from Alok's fork
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: sync-from-alok
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check for the fork token
+        id: token
+        env:
+          FORK_TOKEN: ${{ secrets.ALOK_FORK_TOKEN }}
+        run: |
+          if [ -z "$FORK_TOKEN" ]; then
+            echo "ALOK_FORK_TOKEN is not set, so this run skips. See the comment at the top of this workflow."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.token.outputs.skip != 'true'
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Bring in Alok's main
+        if: steps.token.outputs.skip != 'true'
+        env:
+          FORK_TOKEN: ${{ secrets.ALOK_FORK_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          git fetch --quiet "https://x-access-token:${FORK_TOKEN}@github.com/AlokSinha506/tripfarelens.git" \
+            main:refs/remotes/alok/main
+
+          AHEAD=$(git rev-list --count origin/main..alok/main)
+          BEHIND=$(git rev-list --count alok/main..origin/main)
+          echo "Alok's main is $AHEAD commit(s) ahead and $BEHIND behind our main."
+
+          if [ "$AHEAD" -eq 0 ]; then
+            echo "Nothing new on Alok's fork."
+            exit 0
+          fi
+
+          if [ "$BEHIND" -eq 0 ]; then
+            git push origin alok/main:refs/heads/main
+            echo "Fast-forwarded main by $AHEAD commit(s) from Alok's fork."
+            exit 0
+          fi
+
+          # Diverged: hand it to a human through a pull request.
+          git push --force origin alok/main:refs/heads/sync-from-alok
+          EXISTING=$(gh pr list --repo "$REPO" --head sync-from-alok --base main --state open --json url --jq '.[0].url // empty')
+          if [ -n "$EXISTING" ]; then
+            echo "Sync pull request already open and updated: $EXISTING"
+            exit 0
+          fi
+          COMMITS=$(git log --no-merges --format='- %s (%h)' origin/main..alok/main | head -30)
+          BODY=$(printf "Alok's fork (the copy the live site deploys from) and this repository's main have both changed.\n\n### New on Alok's fork\n%s\n\nMerge this to bring main back in line with the live site.\n" "$COMMITS")
+          gh pr create --repo "$REPO" --base main --head sync-from-alok \
+            --title "Sync from Alok's fork ($AHEAD new commit(s))" --body "$BODY"
