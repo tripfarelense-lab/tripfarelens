@@ -153,7 +153,7 @@ test('search: demo results, calendar and validation', async () => {
 });
 
 test('search: live merges day + nearby offers, names airlines, builds calendar', async () => {
-  reset({ TRAVELPAYOUTS_TOKEN: 'tok', TRAVELPAYOUTS_MARKER: 'm1' });
+  reset({ TRAVELPAYOUTS_TOKEN: 'tok', TRAVELPAYOUTS_MARKER: '777' });
   const row = (o) => ({ origin: 'NYC', destination: 'DEL', origin_airport: 'JFK', destination_airport: 'DEL', airline: 'AI', flight_number: '102', transfers: 0, duration: 845, duration_to: 845, link: '/s/1', ...o });
   mockFetch([
     ['airlines.json', [{ code: 'AI', name: 'Air India' }, { code: 'EK', name: 'Emirates' }]],
@@ -169,7 +169,7 @@ test('search: live merges day + nearby offers, names airlines, builds calendar',
   assert.equal(r.mode, 'live');
   assert.deepEqual(r.results.map((o) => [o.price, o.sameDay]), [[650, true], [700, true], [600, false]], 'same day first, far dates and duplicates dropped');
   assert.equal(r.results[0].airlineName, 'Emirates');
-  assert.equal(r.results[0].bookingUrl, 'https://www.aviasales.com/s/1?marker=m1');
+  assert.equal(r.results[0].bookingUrl, 'https://www.aviasales.com/s/1?marker=777');
   assert.deepEqual(r.calendar, [{ date: '2027-03-10', price: 612 }, { date: '2027-03-11', price: 640 }]);
   const pf = calls.filter((c) => c.url.includes('prices_for_dates'));
   assert.equal(pf.length, 2);
@@ -221,6 +221,14 @@ test('sample data matches the route: Indian airlines on Indian domestic routes',
   assert.ok(usIn.results.every((x) => !['6E', 'QP', 'SG', 'WN', 'B6'].includes(x.airline)), 'long-haul carriers between the US and India');
   const usDom = await H.search({ origin: 'JFK', destination: 'SFO', depart: '2027-02-06', currency: 'USD' });
   assert.ok(usDom.results.every((x) => ['AA', 'DL', 'UA', 'WN', 'B6', 'AS'].includes(x.airline)));
+});
+
+test('a marker that is not a numeric partner ID never reaches booking links', () => {
+  reset({ TRAVELPAYOUTS_MARKER: 'abcdef0123456789abcdef0123456789' });
+  assert.equal(H.affiliateMarker(), '');
+  assert.equal(H.status().affiliate, false);
+  reset({ TRAVELPAYOUTS_MARKER: ' 12345 ' });
+  assert.equal(H.affiliateMarker(), '12345');
 });
 
 test('price market follows where the trip starts', () => {

@@ -6,7 +6,7 @@ const path = require('node:path');
 const PORT = 8791, BASE = `http://localhost:${PORT}/`;
 const root = path.join(__dirname, '..', '..');
 const server = spawn(process.execPath, ['--import', path.join(__dirname, 'mock-services.mjs'), path.join(root, 'scripts', 'serve.mjs'), String(PORT)], {
-  env: { ...process.env, TRAVELPAYOUTS_TOKEN: 'test', TRAVELPAYOUTS_MARKER: 'TESTMARK', AERODATABOX_RAPIDAPI_KEY: 'test', TFL_DEMO: '' }, stdio: 'ignore'
+  env: { ...process.env, TRAVELPAYOUTS_TOKEN: 'test', TRAVELPAYOUTS_MARKER: '24680', AERODATABOX_RAPIDAPI_KEY: 'test', TFL_DEMO: '' }, stdio: 'ignore'
 });
 process.on('exit', () => server.kill());
 const out = []; const ok = (name, cond, info = '') => out.push(`${cond ? 'PASS' : 'FAIL'}  ${name}${info ? '  — ' + info : ''}`);
@@ -32,7 +32,7 @@ const out = []; const ok = (name, cond, info = '') => out.push(`${cond ? 'PASS' 
   ok('results show Indian airlines only', /IndiGo|Air India|Akasa/.test(listText) && !/United|Emirates|British/.test(listText));
   ok('one-way prices (no doubled round-trip fares)', /₹4,980/.test(listText) && /₹5,420/.test(listText), listText.match(/₹[\d,]+/g)?.slice(0, 5).join(' '));
   const deal = await p.$eval('#sr-list a[data-partner]', a => a.href);
-  ok('View deal link carries marker', deal.includes('marker=TESTMARK') && deal.startsWith('https://www.aviasales.com/'), deal);
+  ok('View deal link carries marker', deal.includes('marker=24680') && deal.startsWith('https://www.aviasales.com/'), deal);
   const strip = await p.textContent('#date-strip');
   ok('date strip shows prices', /₹/.test(strip));
   const sub = await p.textContent('#sr-sub'); ok('header has no sample badge in live mode', !/Sample/.test(sub), sub.slice(0, 80));
