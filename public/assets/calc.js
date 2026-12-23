@@ -13,6 +13,8 @@
   var DELAYS = [0, 30, 60, 90];
   /** A connection with less than this many spare minutes is "tight". */
   var TIGHT_BUFFER_MIN = 30;
+  /** Door-to-door times closer than this are treated as the same (no time trade-off). */
+  var TIME_TIE_MIN = 15;
   var RISK_RANK = { none: 0, low: 1, unknown: 1, medium: 2, high: 3 };
 
   /** Parse a value to a finite number, or null when blank/invalid. */
@@ -166,8 +168,8 @@
     r.costGapPerPerson = r.costGap / pax;
 
     var timeDiff = r.time.A - r.time.B;
-    r.faster = timeDiff > 0 ? 'B' : timeDiff < 0 ? 'A' : null;
     r.timeGapMin = Math.abs(timeDiff);
+    r.faster = r.timeGapMin < TIME_TIE_MIN ? null : timeDiff > 0 ? 'B' : 'A';
 
     r.breakEvenPerTravelerHour = null;
     if (r.cheaper && r.faster && r.cheaper !== r.faster && r.timeGapMin > 0) {
@@ -214,6 +216,7 @@
   return {
     DELAYS: DELAYS,
     TIGHT_BUFFER_MIN: TIGHT_BUFFER_MIN,
+    TIME_TIE_MIN: TIME_TIE_MIN,
     num: num,
     travelers: travelers,
     costBreakdown: costBreakdown,

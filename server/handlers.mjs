@@ -14,13 +14,19 @@
  *   Delay history   AeroDataBox via RapidAPI             aerodatabox.p.rapidapi.com   AERODATABOX_RAPIDAPI_KEY
  */
 
-const VERSION = '0.2.0';
+const VERSION = '0.4.0';
 
 function env(name, fallback = '') {
   const v = typeof process !== 'undefined' && process.env ? process.env[name] : undefined;
   return v === undefined || v === '' ? fallback : v;
 }
 const isDemo = () => env('TFL_DEMO') === '1';
+// True when serving the public site (set by netlify/functions/api.mjs). On the public site,
+// sample data is never shown in place of real prices unless TFL_ALLOW_DEMO=1.
+const runtime = { hosted: false };
+const demoAllowed = () => isDemo() || !runtime.hosted || env('TFL_ALLOW_DEMO') === '1';
+const OFF_FARES = 'Live flight prices are not switched on for this site yet. You can still compare flights by entering the two quotes you have in step 2.';
+const OFF_DELAYS = 'Delay history is not switched on for this site yet. Enter the layover and your transfer time to use the delay simulator.';
 const userAgent = () => `TripFareLens/${VERSION} (+https://tripfarelens.com; ${env('CONTACT_EMAIL', 'hello@tripfarelens.com')})`;
 
 // ------------------------------------------------------------------ helpers
@@ -135,37 +141,14 @@ function demoAirports(q) {
   return DEMO_AIRPORTS.filter((a) => a.code.toLowerCase().startsWith(t) || a.city.toLowerCase().includes(t) || a.name.toLowerCase().includes(t)).slice(0, 8);
 }
 
-function demoFares({ origin, destination, date, currency }) {
-  const a = DEMO_AIRPORTS.find((x) => x.code === origin);
-  const b = DEMO_AIRPORTS.find((x) => x.code === destination);
-  const km = a && b ? haversineKm(a, b) : 8000;
-  const fx = currency === 'INR' ? 88 : 1;
-  const airlines = ['AI', 'UA', 'EK', 'QR', 'LH'];
-  const day = date && date.length === 10 ? date : (date || new Date().toISOString().slice(0, 7)) + '-15';
-  return airlines.map((airline, i) => {
-    const transfers = i === 0 ? 0 : i < 3 ? 1 : 2;
-    return {
-      price: Math.round((90 + km * 0.07) * (1 - i * 0.06 + transfers * 0.02) * fx),
-      currency,
-      airline,
-      flightNumber: airline + (100 + i * 17),
-      departureAt: `${day}T${String(8 + i * 3).padStart(2, '0')}:30:00`,
-      transfers,
-      durationMin: Math.round((km / 820) * 60 + 45 + transfers * 170),
-      originAirport: origin,
-      destinationAirport: destination,
-      bookingUrl: null
-    };
-  }).sort((x, y) => x.price - y.price);
-}
-
 const DEMO_DELAY = { medianDelayMin: 14, p80Min: 41, p90Min: 68, numFlights: 82, airport: 'Demo airport' };
 
 const BASE_AIRLINES = {
   AI: 'Air India', UA: 'United Airlines', EK: 'Emirates', QR: 'Qatar Airways', LH: 'Lufthansa', BA: 'British Airways',
   EY: 'Etihad Airways', TK: 'Turkish Airlines', AA: 'American Airlines', DL: 'Delta Air Lines', VS: 'Virgin Atlantic',
   KL: 'KLM', AF: 'Air France', SQ: 'Singapore Airlines', WY: 'Oman Air', GF: 'Gulf Air', IX: 'Air India Express',
-  '6E': 'IndiGo', LX: 'Swiss', OS: 'Austrian Airlines', SV: 'Saudia', MS: 'EgyptAir', CX: 'Cathay Pacific', AC: 'Air Canada'
+  '6E': 'IndiGo', QP: 'Akasa Air', SG: 'SpiceJet', WN: 'Southwest Airlines', B6: 'JetBlue', AS: 'Alaska Airlines',
+  LX: 'Swiss', OS: 'Austrian Airlines', SV: 'Saudia', MS: 'EgyptAir', CX: 'Cathay Pacific', AC: 'Air Canada'
 };
 
 // Small deterministic pseudo-random generator so demo results are stable per route.
@@ -181,35 +164,78 @@ function addDays(iso, n) {
 }
 function daysBetween(a, b) { return Math.round((new Date(b + 'T12:00:00Z') - new Date(a + 'T12:00:00Z')) / 86400000); }
 
-function demoSearch({ origin, destination, depart, ret, currency, direct }) {
-  const rnd = seeded(origin + destination + depart + (ret || '') + currency);
+/**
+ * Sample data that looks like the route it is for: Indian airlines on Indian
+ * domestic routes, US airlines in the US, long-haul carriers between the two.
+ * Used only for local testing (npm run demo) and when TFL_ALLOW_DEMO=1.
+ */
+const DEMO_FX_INR = 90;
+const DOMESTIC_HUBS = { IN: ['DEL', 'BOM', 'BLR', 'HYD'], US: ['ORD', 'ATL', 'DFW', 'DEN'] };
+const LONG_HAUL_HUBS = { EK: 'DXB', QR: 'DOH', LH: 'FRA', BA: 'LHR', EY: 'AUH', TK: 'IST', AA: 'LHR', VS: 'LHR', UA: 'EWR', AI: 'DEL', SQ: 'SIN', AF: 'CDG', KL: 'AMS', '6E': 'IST' };
+
+function demoRoute(origin, destination) {
   const a = DEMO_AIRPORTS.find((x) => x.code === origin);
   const b = DEMO_AIRPORTS.find((x) => x.code === destination);
-  const km = a && b ? haversineKm(a, b) : 8000;
-  const fx = currency === 'INR' ? 88 : 1;
-  const codes = ['AI', 'UA', 'EK', 'QR', 'LH', 'BA', 'EY', 'TK', 'AA', 'VS'];
-  const hubs = { EK: 'DXB', QR: 'DOH', LH: 'FRA', BA: 'LHR', EY: 'AUH', TK: 'IST', AA: 'LHR', VS: 'LHR', UA: 'EWR', AI: 'DEL' };
-  const results = [];
-  for (let i = 0; i < 16; i++) {
-    const airline = codes[Math.floor(rnd() * codes.length)];
-    const transfers = direct ? 0 : rnd() < 0.25 ? 0 : rnd() < 0.8 ? 1 : 2;
-    const dayOffset = i < 9 ? 0 : Math.round(rnd() * 6) - 3 || 1;
+  const oc = a ? a.countryCode : '';
+  const dc = b ? b.countryCode : '';
+  const km = a && b ? haversineKm(a, b) : 2500;
+  let kind = 'intl';
+  if (oc && oc === dc) kind = oc === 'IN' ? 'in-dom' : oc === 'US' ? 'us-dom' : 'dom';
+  else if ((oc === 'US' && dc === 'IN') || (oc === 'IN' && dc === 'US')) kind = 'us-in';
+  else if (oc === 'IN' || dc === 'IN') kind = 'in-intl';
+  return { oc, dc, km, kind, domestic: !!oc && oc === dc };
+}
+
+const DEMO_POOLS = {
+  'in-dom': ['6E', '6E', 'AI', 'AI', 'QP', 'SG', 'IX'],
+  'us-dom': ['AA', 'DL', 'UA', 'WN', 'B6', 'AS'],
+  'us-in': ['AI', 'UA', 'EK', 'QR', 'LH', 'BA', 'EY', 'TK', 'AA', 'VS'],
+  'in-intl': ['AI', '6E', 'EK', 'QR', 'EY', 'SQ', 'TK', 'LH', 'BA'],
+  dom: ['LH', 'AF', 'BA', 'EK'],
+  intl: ['EK', 'QR', 'LH', 'BA', 'TK', 'AF', 'KL', 'SQ']
+};
+
+/** One-way price per traveler in USD before randomness. */
+function demoBaseUsd(route) {
+  if (route.kind === 'in-dom') return (2600 + route.km * 4.2) / DEMO_FX_INR;
+  if (route.kind === 'us-dom') return 70 + route.km * 0.11;
+  return 95 + route.km * 0.068;
+}
+
+function demoOffers({ origin, destination, depart, ret = '', currency = 'USD', direct = false, count = 16, spreadDays = true }) {
+  const route = demoRoute(origin, destination);
+  const rnd = seeded(origin + destination + depart + (ret || '') + currency + count);
+  const fx = currency === 'INR' ? DEMO_FX_INR : 1;
+  const pool = DEMO_POOLS[route.kind];
+  const shortHaul = route.domestic && route.km < 2500;
+  const offers = [];
+  for (let i = 0; i < count; i++) {
+    const airline = pool[Math.floor(rnd() * pool.length)];
+    const transfers = direct ? 0 : shortHaul ? (rnd() < 0.75 ? 0 : 1) : (rnd() < 0.25 ? 0 : rnd() < 0.8 ? 1 : 2);
+    const dayOffset = !spreadDays || i < Math.ceil(count * 0.6) ? 0 : (Math.round(rnd() * 6) - 3 || 1);
     const day = addDays(depart, dayOffset);
-    const hour = 6 + Math.floor(rnd() * 17);
-    const durTo = Math.round((km / 830) * 60 + 30 + rnd() * 35 + transfers * (110 + rnd() * 160));
+    const hour = 5 + Math.floor(rnd() * 18);
+    const layover = shortHaul ? 60 + rnd() * 120 : 110 + rnd() * 160;
+    const durTo = Math.round((route.km / 800) * 60 + 25 + rnd() * 30 + transfers * layover);
     const durBack = ret ? Math.round(durTo * (0.95 + rnd() * 0.15)) : 0;
-    const base = (95 + km * 0.068) * (1.15 - transfers * 0.08) * (0.85 + rnd() * 0.35);
-    results.push({
-      price: Math.round(base * (ret ? 1.75 : 1) * fx),
+    const usd = demoBaseUsd(route) * (1.12 - transfers * 0.08) * (0.8 + rnd() * 0.45) * (ret ? 1.85 : 1);
+    let via = '';
+    if (transfers) {
+      const hubs = route.domestic && DOMESTIC_HUBS[route.oc] ? DOMESTIC_HUBS[route.oc] : [LONG_HAUL_HUBS[airline] || 'DXB', 'DXB', 'DOH'];
+      const candidates = hubs.filter((h) => h !== origin && h !== destination);
+      via = candidates.length ? candidates[Math.floor(rnd() * candidates.length)] : '';
+    }
+    offers.push({
+      price: Math.round(usd * fx),
       currency,
       airline,
       airlineName: BASE_AIRLINES[airline] || airline,
       flightNumber: airline + (100 + Math.floor(rnd() * 800)),
       departureAt: `${day}T${String(hour).padStart(2, '0')}:${rnd() < 0.5 ? '05' : '40'}:00`,
-      returnAt: ret ? `${addDays(ret, dayOffset)}T${String(8 + Math.floor(rnd() * 12)).padStart(2, '0')}:15:00` : '',
+      returnAt: ret ? `${addDays(ret, dayOffset)}T${String(7 + Math.floor(rnd() * 14)).padStart(2, '0')}:15:00` : '',
       transfers,
       returnTransfers: ret ? transfers : null,
-      via: transfers ? (hubs[airline] && hubs[airline] !== origin && hubs[airline] !== destination ? hubs[airline] : 'DOH') : '',
+      via,
       durationToMin: durTo,
       durationBackMin: ret ? durBack : null,
       durationMin: durTo + durBack,
@@ -219,16 +245,39 @@ function demoSearch({ origin, destination, depart, ret, currency, direct }) {
       bookingUrl: null
     });
   }
+  offers.sort((x, y) => x.price - y.price);
+  return { offers, route };
+}
+
+function demoFares({ origin, destination, date, currency }) {
+  const depart = date && date.length === 10 ? date : (date || new Date().toISOString().slice(0, 7)) + '-15';
+  const { offers, route } = demoOffers({ origin, destination, depart, currency, count: 5, spreadDays: false });
+  return { results: offers.map(({ airlineName, returnAt, returnTransfers, via, durationToMin, durationBackMin, sameDay, ...o }) => o), route };
+}
+
+function demoSearch({ origin, destination, depart, ret, currency, direct }) {
+  const { offers, route } = demoOffers({ origin, destination, depart, ret, currency, direct });
+  const rnd = seeded('cal' + origin + destination + depart + currency);
+  const fx = currency === 'INR' ? DEMO_FX_INR : 1;
+  // Cheapest offer per day, so the date strip agrees with the results list.
+  const cheapest = {};
+  for (const o of offers) {
+    const d = o.departureAt.slice(0, 10);
+    if (cheapest[d] == null || o.price < cheapest[d]) cheapest[d] = o.price;
+  }
   const calendar = [];
   const month = depart.slice(0, 7);
   for (let d = 1; d <= 31; d++) {
     const date = `${month}-${String(d).padStart(2, '0')}`;
-    if (date.slice(0, 7) !== addDays(date, 0).slice(0, 7)) break;
+    if (addDays(date, 0).slice(0, 7) !== month) break;
+    if (cheapest[date] != null) { calendar.push({ date, price: cheapest[date] }); continue; }
     if (rnd() < 0.12) continue; // some days have no recent price, like real data
-    calendar.push({ date, price: Math.round((95 + km * 0.068) * (0.75 + rnd() * 0.5) * (ret ? 1.75 : 1) * fx) });
+    calendar.push({ date, price: Math.round(demoBaseUsd(route) * (0.85 + rnd() * 0.4) * (ret ? 1.85 : 1) * fx) });
   }
-  results.sort((x, y) => x.price - y.price);
-  return { mode: 'demo', results, calendar, note: 'Demo results with made-up prices. Add TRAVELPAYOUTS_TOKEN to search recent real prices.' };
+  return {
+    mode: 'demo', results: offers, calendar, route,
+    note: 'Sample results with made-up prices, for testing only. Add TRAVELPAYOUTS_TOKEN to search recent real prices.'
+  };
 }
 
 // --------------------------------------------------------------- handlers
@@ -241,7 +290,7 @@ export async function airports(q) {
     const url = 'https://autocomplete.travelpayouts.com/places2?locale=en&types[]=airport&types[]=city&term=' + encodeURIComponent(q);
     const data = await fetchJson(url);
     if (!Array.isArray(data)) throw new ApiError(502, 'Unexpected airport search response.');
-    return data.slice(0, 8).map((p) => ({
+    const mapped = data.map((p) => ({
       type: p.type,
       code: p.code,
       name: p.name,
@@ -251,8 +300,55 @@ export async function airports(q) {
       lat: p.coordinates ? Number(p.coordinates.lat) : null,
       lon: p.coordinates ? Number(p.coordinates.lon) : null
     })).filter((p) => p.code);
+    return rankPlaces(mapped, q).slice(0, 8);
   });
   return { mode: 'live', results };
+}
+
+// The autocomplete service pads results with loosely related places ("delhi"
+// also returns Seoul and Cairo). Keep the ones that actually match what was typed.
+const fold = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+export function rankPlaces(places, q) {
+  const t = fold(q).trim();
+  const score = (p) => {
+    const code = fold(p.code), name = fold(p.name), city = fold(p.city);
+    if (code === t) return 0;
+    if (city.startsWith(t) || name.startsWith(t)) return 1;
+    if (city.split(/[\s-]+/).some((w) => w.startsWith(t)) || name.split(/[\s-]+/).some((w) => w.startsWith(t))) return 2;
+    if (code.startsWith(t)) return 3;
+    if (city.includes(t) || name.includes(t)) return 4;
+    return 9;
+  };
+  const scored = places.map((p, i) => ({ p, i, s: score(p) }));
+  const relevant = scored.filter((x) => x.s < 9);
+  return (relevant.length ? relevant : scored).sort((a, b) => a.s - b.s || a.i - b.i).map((x) => x.p);
+}
+
+/** Country of each end of the route, used to pick the right price market and airport time. */
+async function routeInfo(origin, destination) {
+  const country = async (code) => {
+    const demo = DEMO_AIRPORTS.find((x) => x.code === code);
+    if (isDemo() || (!runtime.hosted && demo)) return demo ? demo.countryCode : '';
+    try { return (await airportByCode(code)).countryCode || ''; } catch { return demo ? demo.countryCode : ''; }
+  };
+  const [oc, dc] = await Promise.all([country(origin), country(destination)]);
+  return { originCountry: oc, destinationCountry: dc, domestic: !!oc && oc === dc };
+}
+
+/**
+ * Aviasales keeps a separate price cache per market, filled by travelers searching
+ * from that country. Indian routes are searched far more on the Indian market,
+ * so pick the market from where the trip starts, not from the display currency.
+ */
+export function pickMarket(route, currency) {
+  const forced = env('TRAVELPAYOUTS_MARKET');
+  if (forced) return forced;
+  const known = { IN: 'in', US: 'us', GB: 'uk', AE: 'ae', CA: 'ca', AU: 'au', SG: 'sg', DE: 'de' };
+  const oc = route && route.originCountry;
+  const dc = route && route.destinationCountry;
+  if (oc && known[oc]) return known[oc];
+  if (dc && known[dc]) return known[dc];
+  return currency === 'INR' ? 'in' : 'us';
 }
 
 async function airportByCode(code) {
@@ -261,6 +357,10 @@ async function airportByCode(code) {
   const hit = exact.find((r) => r.type === 'airport') || exact[0];
   if (!hit || hit.lat == null) throw new ApiError(404, `Airport ${code} was not found.`);
   return hit;
+}
+
+function routeFromDemo(r) {
+  return { originCountry: r.oc, destinationCountry: r.dc, domestic: r.domestic };
 }
 
 export async function fares({ origin, destination, date, currency = 'USD', direct = false }) {
@@ -272,9 +372,12 @@ export async function fares({ origin, destination, date, currency = 'USD', direc
   if (!CURRENCY.test(currency)) throw new ApiError(400, 'Invalid currency.');
   const token = env('TRAVELPAYOUTS_TOKEN');
   if (!token || isDemo()) {
-    return { mode: 'demo', results: demoFares({ origin, destination, date, currency }), note: 'Demo prices. Add TRAVELPAYOUTS_TOKEN for recent real prices.' };
+    if (!demoAllowed()) return { mode: 'off', results: [], note: OFF_FARES };
+    const demo = demoFares({ origin, destination, date, currency });
+    return { mode: 'demo', results: demo.results, route: routeFromDemo(demo.route), note: 'Sample prices for testing only. Add TRAVELPAYOUTS_TOKEN for recent real prices.' };
   }
-  const market = env('TRAVELPAYOUTS_MARKET', currency === 'INR' ? 'in' : 'us');
+  const route = await routeInfo(origin, destination);
+  const market = pickMarket(route, currency);
   const marker = env('TRAVELPAYOUTS_MARKER');
   const query = async (departureAt) => {
     const p = new URLSearchParams({
@@ -314,7 +417,7 @@ export async function fares({ origin, destination, date, currency = 'USD', direc
       bookingUrl
     };
   }).filter((r) => Number.isFinite(r.price) && r.price > 0);
-  return { mode: 'live', results, note, affiliate: !!marker };
+  return { mode: 'live', results, note, affiliate: !!marker, route, market };
 }
 
 // ------------------------------------------------------- in-site search
@@ -377,9 +480,14 @@ export async function search({ origin, destination, depart, ret = '', currency =
   if (ret && (!/^\d{4}-\d{2}-\d{2}$/.test(ret) || ret < depart)) throw new ApiError(400, 'The return date must be on or after the departure date.');
   if (!CURRENCY.test(currency)) throw new ApiError(400, 'Invalid currency.');
   const token = env('TRAVELPAYOUTS_TOKEN');
-  if (!token || isDemo()) return { ...demoSearch({ origin, destination, depart, ret, currency, direct }), origin, destination, depart, ret, affiliate: false };
+  if (!token || isDemo()) {
+    if (!demoAllowed()) return { mode: 'off', results: [], calendar: [], origin, destination, depart, ret, affiliate: false, note: OFF_FARES };
+    const demo = demoSearch({ origin, destination, depart, ret, currency, direct });
+    return { ...demo, route: routeFromDemo(demo.route), origin, destination, depart, ret, affiliate: false };
+  }
 
-  const market = env('TRAVELPAYOUTS_MARKET', currency === 'INR' ? 'in' : 'us');
+  const route = await routeInfo(origin, destination);
+  const market = pickMarket(route, currency);
   const marker = env('TRAVELPAYOUTS_MARKER');
   const headers = { 'X-Access-Token': token };
   const base = { origin, destination, currency: currency.toLowerCase(), market, direct: direct ? 'true' : 'false' };
@@ -392,7 +500,8 @@ export async function search({ origin, destination, depart, ret = '', currency =
     });
   };
   const tripDays = ret ? daysBetween(depart, ret) : null;
-  const dayParams = { departure_at: depart, one_way: 'false', sorting: 'price', limit: '30', page: '1' };
+  // one_way=false asks for round-trip tickets, so it must only be used when there is a return date.
+  const dayParams = { departure_at: depart, one_way: ret ? 'false' : 'true', sorting: 'price', limit: '30', page: '1' };
   if (ret) dayParams.return_at = ret;
   const monthParams = { departure_at: depart.slice(0, 7), one_way: ret ? 'false' : 'true', sorting: 'price', limit: '60', page: '1' };
   if (ret) monthParams.return_at = ret.slice(0, 7);
@@ -411,6 +520,9 @@ export async function search({ origin, destination, depart, ret = '', currency =
   for (const r of [...(Array.isArray(day) ? day : []), ...(Array.isArray(month) ? month : [])]) {
     const o = toOffer(r, ctx);
     if (!Number.isFinite(o.price) || o.price <= 0) continue;
+    // Never mix one-way and round-trip prices in the same list.
+    if (!ret && o.returnAt) continue;
+    if (ret && !o.returnAt) continue;
     // Keep the chosen day plus up to 3 days either side.
     const off = Math.abs(daysBetween(depart, o.departureAt.slice(0, 10) || depart));
     if (off > 3) continue;
@@ -424,7 +536,7 @@ export async function search({ origin, destination, depart, ret = '', currency =
     ? Object.keys(cal).sort().map((date) => ({ date, price: Number(cal[date] && cal[date].price) })).filter((c) => Number.isFinite(c.price) && c.price > 0)
     : [];
   return {
-    mode: 'live', origin, destination, depart, ret, results, calendar, affiliate: !!marker,
+    mode: 'live', origin, destination, depart, ret, results, calendar, affiliate: !!marker, route, market,
     note: 'Recent prices other travelers found in the last few days, for economy. Fares change, so the final price is shown on the booking site.'
   };
 }
@@ -524,7 +636,10 @@ export async function delays({ flight }) {
   flight = String(flight || '').toUpperCase().replace(/\s+/g, '');
   if (!FLIGHT.test(flight)) throw new ApiError(400, 'Enter a flight number like QR701.');
   const key = env('AERODATABOX_RAPIDAPI_KEY');
-  if (!key || isDemo()) return { mode: 'demo', flight, ...DEMO_DELAY, note: 'Demo statistics. Add AERODATABOX_RAPIDAPI_KEY for real delay history.' };
+  if (!key || isDemo()) {
+    if (!demoAllowed()) return { mode: 'off', flight, note: OFF_DELAYS };
+    return { mode: 'demo', flight, ...DEMO_DELAY, note: 'Sample statistics for testing only. Add AERODATABOX_RAPIDAPI_KEY for real delay history.' };
+  }
   const stats = await cached('dl:' + flight, 24 * 3600e3, async () => {
     const data = await fetchJson(`https://aerodatabox.p.rapidapi.com/flights/${encodeURIComponent(flight)}/delays`, {
       headers: { 'X-RapidAPI-Key': key, 'X-RapidAPI-Host': 'aerodatabox.p.rapidapi.com' }
@@ -541,10 +656,10 @@ export function status() {
     version: VERSION,
     demo: isDemo(),
     airports: isDemo() ? 'demo' : 'live',
-    fares: env('TRAVELPAYOUTS_TOKEN') && !isDemo() ? 'live' : 'demo',
+    fares: env('TRAVELPAYOUTS_TOKEN') && !isDemo() ? 'live' : demoAllowed() ? 'demo' : 'off',
     fx: isDemo() ? 'demo' : 'live',
     drive: isDemo() ? 'demo' : 'live',
-    delays: env('AERODATABOX_RAPIDAPI_KEY') && !isDemo() ? 'live' : 'demo',
+    delays: env('AERODATABOX_RAPIDAPI_KEY') && !isDemo() ? 'live' : demoAllowed() ? 'demo' : 'off',
     affiliate: !!env('TRAVELPAYOUTS_MARKER')
   };
 }
@@ -561,7 +676,8 @@ function json(body, status = 200, cacheSeconds = 0) {
 }
 
 /** Handle a /api/* request. Returns a standard Response. */
-export async function handle(request, { ip = 'local' } = {}) {
+export async function handle(request, { ip = 'local', hosted = false } = {}) {
+  runtime.hosted = !!hosted;
   const url = new URL(request.url);
   const path = url.pathname.replace(/^\/api\/?/, '').replace(/\/$/, '');
   const q = Object.fromEntries(url.searchParams);

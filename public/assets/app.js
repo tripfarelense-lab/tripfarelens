@@ -211,8 +211,8 @@
       el.addEventListener('input', function () {
         var key = el.dataset.trip;
         var prev = state.trip[key];
+        if (key === 'currency') { onCurrencyChange(prev, el.value); return; }
         state.trip[key] = el.type === 'checkbox' ? el.checked : el.value;
-        if (key === 'currency') { fmtCache = {}; onCurrencyChange(prev, el.value); }
         if (key === 'travelers' && searchState.data) renderSearch();
         renderResults();
         saveSoon();
@@ -325,7 +325,7 @@
       html += '<fieldset><legend>' + esc(g.legend) + '</legend><div class="grid qgrid">';
       g.fields.forEach(function (f) { html += fieldHtml(k, f, q, review); });
       html += '</div>';
-      if (g.id === 'fare' && live()) {
+      if (g.id === 'fare' && live() && API.status.fares !== 'off') {
         html += '<div class="api-row"><button type="button" class="btn ghost small" data-action="fetch-fare" data-q="' + k + '">Fetch a recent price</button>' +
           '<span class="badge' + (API.status.fares === 'live' ? ' live' : '') + '">' + (API.status.fares === 'live' ? 'Aviasales' : 'Demo') + '</span>' +
           '<span class="muted small">Uses the airport codes and date above.</span></div><div id="fare-results-' + k + '"></div>';
@@ -359,7 +359,7 @@
         '<label class="field"><span>Time you need to transfer <em>min</em></span><input ' + base + ' data-cf="transferMin" type="number" min="0" inputmode="numeric" placeholder="60" value="' + esc(c.transferMin) + '"></label>' +
         '</div><div class="conn-foot"><label class="checkbox"><input ' + base + ' data-cf="separateTicket" type="checkbox"' + (c.separateTicket ? ' checked' : '') + '> Separate tickets (self-transfer)</label>' +
         '<button type="button" class="btn link small" data-action="remove-conn" data-q="' + k + '" data-ci="' + i + '">Remove</button></div>' +
-        (live() ? '<div class="conn-api"><label class="field"><span>Flight arriving into this stop <em>optional</em></span><input ' + base + ' data-cf="inboundFlight" type="text" maxlength="8" style="text-transform:uppercase" placeholder="QR701" value="' + esc(c.inboundFlight || '') + '"></label>' +
+        (live() && API.status.delays !== 'off' ? '<div class="conn-api"><label class="field"><span>Flight arriving into this stop <em>optional</em></span><input ' + base + ' data-cf="inboundFlight" type="text" maxlength="8" style="text-transform:uppercase" placeholder="QR701" value="' + esc(c.inboundFlight || '') + '"></label>' +
           '<button type="button" class="btn ghost small" data-action="check-delay" data-q="' + k + '" data-ci="' + i + '">Check delay history</button></div>' +
           '<p class="delay-note" id="delay-' + k + '-' + i + '">' + delayNoteHtml(c) + '</p>' : '') +
         '</div>';
@@ -594,6 +594,7 @@
     btn.disabled = true;
     box.innerHTML = '<div class="fare-results"><p>Looking up recent prices for ' + origin + ' → ' + dest + '…</p></div>';
     API.fares({ origin: origin, destination: dest, date: t.date || '', currency: t.currency }).then(function (r) {
+      if (r.mode === 'off') { box.innerHTML = '<div class="fare-results"><p>' + esc(r.note) + '</p></div>'; return; }
       fareResults[k] = r;
       renderFareResults(k);
       Analytics.track('fare_lookup', { mode: r.mode, results: r.results.length });
@@ -650,9 +651,15 @@
     if (f.airline) { q.airline = (f.airlineName || f.airline) + (f.flightNumber ? ' ' + f.flightNumber : ''); keys.push('airline'); }
     var stops = Math.max(f.transfers || 0, f.returnTransfers || 0);
     if (stops === 0) q.connections = [];
+    // A blank airport time counts as zero, which flatters every trip. Use the usual advice instead.
+    if (opts.route && C.num(q.airportBufferMin) === null) {
+      q.airportBufferMin = opts.route.domestic ? 120 : 180;
+      keys.push('airportBufferMin');
+    }
     if (opts.relabel || /^Flight [AB]$/.test(q.label) || !q.label) {
       var time = (f.departureAt || '').slice(11, 16);
-      q.label = (f.airlineName || f.airline || 'Flight') + (time ? ' ' + time : '') + ' · ' + stopsText(f.transfers) + (f.departureAt ? ' · ' + shortDate(f.departureAt) : '');
+      q.label = (f.airlineName || f.airline || 'Flight') + (time ? ' ' + time : '') + ', ' + stopsText(f.transfers) +
+        (f.sameDay === false && f.departureAt ? ', ' + shortDate(f.departureAt) : '');
     }
     var notes = [];
     if (f.returnAt) notes.push('Round trip: the airfare covers both directions and the duration includes both flights, so double the airport rides.');
@@ -669,7 +676,7 @@
     var f = r && r.results[i];
     if (!f) return;
     if (f.currency !== state.trip.currency) { fareResults[k] = null; renderFareResults(k); return; }
-    applyOffer(k, f);
+    applyOffer(k, f, { route: r.route });
     fareResults[k] = null;
     renderQuotes();
     renderResults();
@@ -679,7 +686,7 @@
   }
 
   // ---- in-site search (Travelpayouts / Aviasales Data API)
-  function newSearchState() { return { data: null, loading: false, sort: 'best', stops: 'any', excluded: {}, maxDur: null, picked: [], showAll: false, error: '' }; }
+  function newSearchState() { return { data: null, loading: false, sort: 'best', stops: 'any', excluded: {}, maxDur: null, picked: [], showAll: false, error: '', currencyNote: '' }; }
   var searchState = newSearchState();
   var apiChecked = false;
 
@@ -703,24 +710,42 @@
     $('#search-note').style.color = '';
     $('#search-note').textContent = 'Shows recent prices on this route. Pick two flights to compare, or enter your own quotes in step 2.';
     var keepPicks = searchState.picked;
+    var keepNote = searchState.currencyNote;
     searchState = newSearchState();
     searchState.picked = keepPicks;
+    searchState.currencyNote = keepNote;
     searchState.loading = true;
     box.hidden = false;
     renderSearch();
     box.scrollIntoView({ behavior: 'smooth', block: 'start' });
     $('#search-btn').disabled = true;
     API.search({ origin: origin, destination: dest, depart: t.date, 'return': t.ret || '', currency: t.currency, direct: t.direct ? 'true' : '' }).then(function (r) {
+      // An Indian domestic route priced in dollars is almost never what the traveler wants.
+      var rt = r.route || {};
+      if (!autoInrDone && rt.originCountry === 'IN' && rt.destinationCountry === 'IN' && t.currency === 'USD' && !hasMoney()) {
+        autoInrDone = true;
+        state.trip.currency = 'INR';
+        fmtCache = {};
+        fillTrip();
+        save();
+        searchState.currencyNote = 'Showing prices in rupees for this domestic Indian route. Change the currency in step 1 if you prefer dollars.';
+        r = null;
+      }
+      return r;
+    }).then(function (r) {
+      if (r === null) { var note = searchState.currencyNote; runSearch(); searchState.currencyNote = note; return 'rerun'; }
       searchState.data = r;
       Analytics.track('search', { mode: r.mode, results: r.results.length, roundTrip: !!t.ret, travelers: C.travelers(t) });
     }).catch(function (err) {
       searchState.error = err.message;
-    }).then(function () {
+    }).then(function (outcome) {
+      if (outcome === 'rerun') return;
       searchState.loading = false;
       $('#search-btn').disabled = false;
       renderSearch();
     });
   }
+  var autoInrDone = false;
 
   function filteredOffers() {
     var d = searchState.data;
@@ -908,9 +933,19 @@
       return;
     }
     if (!d) return;
+    if (d.mode === 'off') {
+      $('#sr-sub').textContent = '';
+      $('#date-strip').innerHTML = '';
+      $('#sr-filters').hidden = true;
+      $('#sr-list').innerHTML = '<div class="card sr-empty"><p style="margin:0 0 6px;font-weight:650;color:var(--ink)">Live flight search isn\'t switched on yet</p>' +
+        '<p style="margin:0">' + esc(d.note) + '</p><p class="small" style="margin:10px 0 0"><a href="#quotes">Enter your two quotes ↓</a></p></div>';
+      renderTray();
+      return;
+    }
     var pax = C.travelers(t);
     $('#sr-sub').innerHTML = esc(shortDate(d.depart)) + (d.ret ? ' – ' + esc(shortDate(d.ret)) : '') + ' · ' + pax + ' traveler' + (pax > 1 ? 's' : '') +
-      ' · ' + d.results.length + ' option' + (d.results.length === 1 ? '' : 's') + (d.mode === 'demo' ? ' <span class="badge">Demo</span>' : '');
+      ' · ' + d.results.length + ' option' + (d.results.length === 1 ? '' : 's') + (d.mode === 'demo' ? ' <span class="badge">Sample data</span>' : '') +
+      (searchState.currencyNote ? '<br><span class="muted small">' + esc(searchState.currencyNote) + '</span>' : '');
     document.querySelectorAll('.sr-sort .tab').forEach(function (b) {
       b.setAttribute('aria-selected', b.dataset.sort === searchState.sort ? 'true' : 'false');
     });
@@ -934,8 +969,9 @@
   function compareSelected() {
     var p = searchState.picked;
     if (p.length < 2) return;
-    applyOffer('A', p[0], { relabel: true });
-    applyOffer('B', p[1], { relabel: true });
+    var route = searchState.data ? searchState.data.route : null;
+    applyOffer('A', p[0], { relabel: true, route: route });
+    applyOffer('B', p[1], { relabel: true, route: route });
     searchState.picked = [];
     renderTray();
     if (searchState.data) renderOffers();
@@ -983,6 +1019,7 @@
     btn.disabled = true;
     note.textContent = 'Looking up delay history for ' + flight + '…';
     API.delays(flight).then(function (r) {
+      if (r.mode === 'off') { note.textContent = r.note; return; }
       c.delayStats = { flight: r.flight, medianDelayMin: r.medianDelayMin, p80Min: r.p80Min, p90Min: r.p90Min, numFlights: r.numFlights, mode: r.mode };
       note.innerHTML = delayNoteHtml(c);
       renderResults();
@@ -1078,30 +1115,54 @@
     if (C.num(state.trip.budget) !== null || C.num(state.trip.valueOfTimePerHour) !== null) return true;
     return ['A', 'B'].some(function (k) { return MONEY_KEYS.some(function (m) { return C.num(state.quotes[k][m]) !== null; }); });
   }
+  function convertAmounts(f) {
+    var round = function (v) { var x = C.num(v); return x === null ? v : Math.round(x * f); };
+    ['A', 'B'].forEach(function (k) { MONEY_KEYS.forEach(function (m) { state.quotes[k][m] = round(state.quotes[k][m]); }); });
+    state.trip.budget = round(state.trip.budget);
+    state.trip.valueOfTimePerHour = round(state.trip.valueOfTimePerHour);
+    rideNotes = { A: [], B: [] }; // notes quoted the old currency
+  }
+  function applyCurrency(cur) {
+    state.trip.currency = cur;
+    fmtCache = {};
+    fillTrip(); renderQuotes(); renderResults(); save();
+    if (searchState.data && live()) runSearch(); // prices come back in the new currency
+  }
+  /**
+   * Changing currency converts every amount at today's rate, so a ₹31,690 fare never shows
+   * as "$31,690". The currency only switches once the rate has arrived; Undo puts it back.
+   */
   function onCurrencyChange(prev, next) {
     var n = $('#fx-notice');
     fareResults = { A: null, B: null };
-    if (!live() || prev === next || !hasMoney()) { n.hidden = true; return; }
+    searchState.currencyNote = '';
+    if (prev === next) { n.hidden = true; return; }
+    if (!hasMoney()) { n.hidden = true; applyCurrency(next); return; }
+    if (!live()) {
+      n.hidden = false;
+      n.textContent = 'Converting amounts needs the TripFareLens server, so the currency was not changed. Update the amounts yourself, then switch currency.';
+      fillTrip();
+      return;
+    }
     n.hidden = false;
-    n.textContent = 'Getting today\'s exchange rate…';
+    n.textContent = 'Converting your amounts to ' + next + ' at today\'s rate…';
     factor(prev, next).then(function (f) {
       var r = fxRate;
-      n.innerHTML = '<span>Your amounts were entered in ' + prev + '. Convert them to ' + next + ' at 1 ' + prev + ' = ' +
-        (f >= 1 ? f.toFixed(2) : f.toFixed(5)) + ' ' + next + ' (' + esc(r.source) + ', ' + esc(r.date) + ')?</span>' +
-        '<button type="button" class="btn primary small" data-fx="convert">Convert amounts</button>' +
-        '<button type="button" class="btn ghost small" data-fx="keep">Keep the numbers</button>';
-      n.querySelector('[data-fx="convert"]').onclick = function () {
-        var round = function (v) { var x = C.num(v); return x === null ? v : Math.round(x * f); };
-        ['A', 'B'].forEach(function (k) { MONEY_KEYS.forEach(function (m) { state.quotes[k][m] = round(state.quotes[k][m]); }); });
-        state.trip.budget = round(state.trip.budget);
-        state.trip.valueOfTimePerHour = round(state.trip.valueOfTimePerHour);
-        rideNotes = { A: [], B: [] }; // notes quoted the old currency
+      convertAmounts(f);
+      applyCurrency(next);
+      n.hidden = false;
+      n.innerHTML = '<span>Converted your amounts from ' + prev + ' to ' + next + ' at 1 ' + prev + ' = ' + (f >= 1 ? f.toFixed(2) : f.toFixed(5)) + ' ' + next +
+        ' (' + esc(r.source) + ', ' + esc(r.date) + ').</span><button type="button" class="btn ghost small" data-fx="undo">Undo</button>';
+      n.querySelector('[data-fx="undo"]').onclick = function () {
+        convertAmounts(1 / f);
+        applyCurrency(prev);
         n.hidden = true;
-        fillTrip(); renderQuotes(); renderResults(); save();
-        Analytics.track('currency_converted', { to: next });
       };
-      n.querySelector('[data-fx="keep"]').onclick = function () { n.hidden = true; };
-    }).catch(function (err) { n.textContent = 'Couldn\'t get an exchange rate: ' + err.message; });
+      Analytics.track('currency_converted', { to: next });
+    }).catch(function (err) {
+      fillTrip(); // the select goes back to the currency still in use
+      n.textContent = 'Couldn\'t get today\'s exchange rate, so the currency was not changed. ' + err.message;
+    });
   }
 
   function initLiveData() {
@@ -1129,7 +1190,7 @@
         break;
       case 'cheaper-same-time':
         head = nameOf(p) + ' is the better choice';
-        body.push('Door-to-door time is the same, and it costs ' + money(r.costGap) + ' less for your group.');
+        body.push((r.timeGapMin ? 'Door-to-door times are within ' + dur(r.timeGapMin) + ' of each other' : 'Door-to-door time is the same') + ', and it costs ' + money(r.costGap) + ' less for your group.');
         break;
       case 'same-cost-faster':
         head = nameOf(p) + ' is the better choice';
@@ -1204,7 +1265,7 @@
     }
     var summary = r.faster
       ? '<p style="margin:12px 0 0"><b>' + esc(nameOf(r.faster)) + '</b> is ' + dur(r.timeGapMin) + ' faster door to door' + (r.pax > 1 ? ', which is ' + dur(r.timeGapMin * r.pax) + ' of traveler time across your group.' : '.') + '</p>'
-      : '<p style="margin:12px 0 0">Both trips take the same time door to door.</p>';
+      : '<p style="margin:12px 0 0">' + (r.timeGapMin ? 'The two trips are within ' + dur(r.timeGapMin) + ' of each other door to door, so time isn\'t a deciding factor.' : 'Both trips take the same time door to door.') + '</p>';
     var be = '';
     if (r.breakEvenPerTravelerHour !== null) {
       be = '<p class="muted small" style="margin:6px 0 0">Paying ' + money(r.costGap) + ' more for ' + nameOf(r.faster) + ' works out to ' + moneyExact(r.breakEvenPerTravelerHour) + ' per traveler per hour saved.</p>';
@@ -1309,7 +1370,7 @@
         : '') +
       '<div class="kpis">' +
       '<div class="kpi"><b>' + (r.cheaper ? money(r.costGap) : money(0)) + '</b><span>' + (r.cheaper ? 'real savings with ' + esc(nameOf(r.cheaper)) : 'cost difference') + (r.pax > 1 && r.cheaper ? ' (' + money(r.costGapPerPerson) + ' each)' : '') + '</span></div>' +
-      '<div class="kpi"><b>' + (r.faster ? dur(r.timeGapMin) : '0m') + '</b><span>' + (r.faster ? 'faster door to door with ' + esc(nameOf(r.faster)) : 'time difference') + '</span></div>' +
+      '<div class="kpi"><b>' + (r.faster ? dur(r.timeGapMin) : r.timeGapMin ? '≈ same' : '0m') + '</b><span>' + (r.faster ? 'faster door to door with ' + esc(nameOf(r.faster)) : r.timeGapMin ? 'door-to-door time (within ' + dur(r.timeGapMin) + ')' : 'time difference') + '</span></div>' +
       '<div class="kpi"><b>' + (r.breakEvenPerTravelerHour !== null ? moneyExact(r.breakEvenPerTravelerHour) : '—') + '</b><span>' + (r.breakEvenPerTravelerHour !== null ? 'break-even value of 1 traveler-hour' : 'no time-vs-money trade-off') + '</span></div>' +
       '<div class="kpi"><b style="font-size:1rem">' + esc(riskSummary) + '</b><span>connection risk, A / B</span></div>' +
       '</div></div>' +

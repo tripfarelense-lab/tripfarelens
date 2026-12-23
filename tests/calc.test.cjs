@@ -109,3 +109,16 @@ test('recommendation warns when the pick has a high-risk connection', () => {
   assert.equal(r.recommendation.pick, 'B');
   assert.deepEqual(r.recommendation.notes, ['risk']);
 });
+
+test('door-to-door times within 15 minutes count as the same', () => {
+  const a = { airfareTotal: 31690, durationMin: 124 };
+  const b = { airfareTotal: 33696, durationMin: 120 };
+  const r = C.compare(a, b, { travelers: 2 });
+  assert.equal(r.timeGapMin, 4);
+  assert.equal(r.faster, null);
+  assert.equal(r.breakEvenPerTravelerHour, null);
+  assert.equal(r.recommendation.basis, 'cheaper-same-time');
+  assert.equal(r.recommendation.pick, 'A');
+  const c = C.compare(a, { airfareTotal: 33696, durationMin: 100 }, { travelers: 2 });
+  assert.equal(c.faster, 'B', '24 minutes is a real difference');
+});

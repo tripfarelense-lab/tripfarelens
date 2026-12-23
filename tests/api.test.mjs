@@ -20,7 +20,7 @@ function mockFetch(routes) {
 }
 function reset(envs = {}) {
   H._clearCache();
-  for (const k of ['TRAVELPAYOUTS_TOKEN', 'TRAVELPAYOUTS_MARKER', 'TRAVELPAYOUTS_MARKET', 'AERODATABOX_RAPIDAPI_KEY', 'TFL_DEMO']) delete process.env[k];
+  for (const k of ['TRAVELPAYOUTS_TOKEN', 'TRAVELPAYOUTS_MARKER', 'TRAVELPAYOUTS_MARKET', 'AERODATABOX_RAPIDAPI_KEY', 'TFL_DEMO', 'TFL_ALLOW_DEMO']) delete process.env[k];
   Object.assign(process.env, envs);
 }
 test.after(() => { globalThis.fetch = realFetch; });
@@ -55,11 +55,13 @@ test('fares: live Travelpayouts call, token in header, marker on link, month fal
   mockFetch([['prices_for_dates', (url) => ({ success: true, data: url.includes('departure_at=2027-03-10') ? [] : [row], error: null })]]);
   const r = await H.fares({ origin: 'JFK', destination: 'DEL', date: '2027-03-10', currency: 'USD' });
   assert.equal(r.mode, 'live');
-  assert.equal(calls.length, 2, 'retries with the month when the day is empty');
-  assert.ok(calls[1].url.includes('departure_at=2027-03'));
-  assert.ok(!calls[0].url.includes('tok'), 'token is not in the URL');
-  assert.equal(calls[0].headers['X-Access-Token'], 'tok');
-  assert.ok(calls[0].url.includes('market=us'));
+  const pf = calls.filter((c) => c.url.includes('prices_for_dates'));
+  assert.equal(pf.length, 2, 'retries with the month when the day is empty');
+  assert.ok(pf[1].url.includes('departure_at=2027-03'));
+  assert.ok(calls.every((c) => !c.url.includes('tok')), 'token is not in the URL');
+  assert.equal(pf[0].headers['X-Access-Token'], 'tok');
+  assert.ok(pf[0].url.includes('market=us'), 'trip starts in the US, so the US price market');
+  assert.deepEqual(r.route, { originCountry: 'US', destinationCountry: 'IN', domestic: false });
   assert.match(r.note, /exact day/);
   assert.deepEqual(r.results[0], {
     price: 612, currency: 'USD', airline: 'AI', flightNumber: 'AI102', departureAt: '2027-03-14T21:05:00-04:00', transfers: 0,
@@ -172,6 +174,93 @@ test('search: live merges day + nearby offers, names airlines, builds calendar',
   const pf = calls.filter((c) => c.url.includes('prices_for_dates'));
   assert.equal(pf.length, 2);
   assert.ok(calls.every((c) => !c.url.includes('tok')), 'token never in a URL');
+});
+
+test('public site without keys: features switch off instead of showing sample flights', async () => {
+  reset();
+  let res = await H.handle(new Request('http://x/api/search?origin=DEL&destination=BOM&depart=2027-02-06&currency=INR'), { hosted: true });
+  let body = await res.json();
+  assert.equal(res.status, 200);
+  assert.equal(body.mode, 'off');
+  assert.deepEqual(body.results, []);
+  assert.match(body.note, /not switched on/);
+  body = await (await H.handle(new Request('http://x/api/fares?origin=DEL&destination=BOM'), { hosted: true })).json();
+  assert.equal(body.mode, 'off');
+  body = await (await H.handle(new Request('http://x/api/delays?flight=6E2134'), { hosted: true })).json();
+  assert.equal(body.mode, 'off');
+  body = await (await H.handle(new Request('http://x/api/status'), { hosted: true })).json();
+  assert.equal(body.fares, 'off');
+  assert.equal(body.delays, 'off');
+  // A test site can opt back in to sample data.
+  reset({ TFL_ALLOW_DEMO: '1' });
+  body = await (await H.handle(new Request('http://x/api/search?origin=DEL&destination=BOM&depart=2027-02-06&currency=INR'), { hosted: true })).json();
+  assert.equal(body.mode, 'demo');
+  // Local development keeps sample data so the app can be tried without keys.
+  reset();
+  body = await (await H.handle(new Request('http://x/api/search?origin=DEL&destination=BOM&depart=2027-02-06&currency=INR'))).json();
+  assert.equal(body.mode, 'demo');
+});
+
+test('sample data matches the route: Indian airlines on Indian domestic routes', async () => {
+  reset();
+  const indian = new Set(['6E', 'AI', 'QP', 'SG', 'IX']);
+  for (const [o, d] of [['DEL', 'BOM'], ['BLR', 'DEL'], ['HYD', 'MAA']]) {
+    const r = await H.search({ origin: o, destination: d, depart: '2027-02-06', currency: 'INR' });
+    assert.deepEqual(r.route, { originCountry: 'IN', destinationCountry: 'IN', domestic: true });
+    assert.ok(r.results.every((x) => indian.has(x.airline)), `${o}-${d}: only Indian airlines`);
+    assert.ok(r.results.every((x) => !x.via || ['DEL', 'BOM', 'BLR', 'HYD'].includes(x.via)), 'connections stay in India');
+    assert.ok(r.results.filter((x) => x.transfers === 0).length >= r.results.length / 2, 'mostly nonstop');
+    const cheapest = r.results[0].price;
+    assert.ok(cheapest > 2500 && cheapest < 15000, `${o}-${d} cheapest ₹${cheapest} looks like a domestic fare`);
+    // The date strip agrees with the results for days that have results.
+    const day = r.calendar.find((c) => c.date === '2027-02-06');
+    const sameDayMin = Math.min(...r.results.filter((x) => x.sameDay).map((x) => x.price));
+    assert.equal(day.price, sameDayMin);
+  }
+  const usIn = await H.search({ origin: 'JFK', destination: 'DEL', depart: '2027-02-06', currency: 'USD' });
+  assert.ok(usIn.results.every((x) => !['6E', 'QP', 'SG', 'WN', 'B6'].includes(x.airline)), 'long-haul carriers between the US and India');
+  const usDom = await H.search({ origin: 'JFK', destination: 'SFO', depart: '2027-02-06', currency: 'USD' });
+  assert.ok(usDom.results.every((x) => ['AA', 'DL', 'UA', 'WN', 'B6', 'AS'].includes(x.airline)));
+});
+
+test('price market follows where the trip starts', () => {
+  reset();
+  assert.equal(H.pickMarket({ originCountry: 'IN', destinationCountry: 'IN' }, 'USD'), 'in');
+  assert.equal(H.pickMarket({ originCountry: 'IN', destinationCountry: 'US' }, 'USD'), 'in');
+  assert.equal(H.pickMarket({ originCountry: 'US', destinationCountry: 'IN' }, 'INR'), 'us');
+  assert.equal(H.pickMarket({ originCountry: 'FR', destinationCountry: 'IN' }, 'USD'), 'in');
+  assert.equal(H.pickMarket({}, 'INR'), 'in');
+  reset({ TRAVELPAYOUTS_MARKET: 'uk' });
+  assert.equal(H.pickMarket({ originCountry: 'IN' }, 'USD'), 'uk');
+});
+
+test('airport search drops loosely related places', () => {
+  const places = [
+    { code: 'DEL', name: 'New Delhi', city: 'New Delhi', type: 'city' },
+    { code: 'DEL', name: 'Indira Gandhi International Airport', city: 'New Delhi', type: 'airport' },
+    { code: 'SEL', name: 'Seoul', city: 'Seoul', type: 'city' },
+    { code: 'CAI', name: 'Cairo International Airport', city: 'Cairo', type: 'airport' }
+  ];
+  assert.deepEqual(H.rankPlaces(places, 'delhi').map((p) => p.code), ['DEL', 'DEL']);
+  assert.deepEqual(H.rankPlaces(places, 'cai').map((p) => p.code)[0], 'CAI');
+  assert.equal(H.rankPlaces(places, 'zzz').length, 4, 'nothing matches: keep what the service returned');
+});
+
+test('live one-way search never shows round-trip prices', async () => {
+  reset({ TRAVELPAYOUTS_TOKEN: 'tok' });
+  const row = (o) => ({ origin_airport: 'DEL', destination_airport: 'BOM', airline: '6E', flight_number: '2134', transfers: 0, duration_to: 130, link: '/s/2', ...o });
+  mockFetch([
+    ['airlines.json', [{ code: '6E', name: 'IndiGo' }]],
+    ['places2', (url) => [{ type: 'airport', code: url.includes('BOM') ? 'BOM' : 'DEL', name: 'x', country_code: 'IN', coordinates: { lat: 1, lon: 1 } }]],
+    ['grouped_prices', { success: true, data: {} }],
+    ['prices_for_dates', { success: true, data: [row({ price: 5400, departure_at: '2027-02-06T08:00:00' }), row({ price: 9800, departure_at: '2027-02-06T09:00:00', return_at: '2027-02-10T10:00:00' })] }]
+  ]);
+  const r = await H.search({ origin: 'DEL', destination: 'BOM', depart: '2027-02-06', currency: 'INR' });
+  const day = calls.find((c) => c.url.includes('prices_for_dates') && c.url.includes('departure_at=2027-02-06&'));
+  assert.ok(day.url.includes('one_way=true'), 'one-way search asks for one-way tickets');
+  assert.ok(day.url.includes('market=in'), 'Indian route reads the Indian price market');
+  assert.deepEqual(r.results.map((o) => o.price), [5400], 'round-trip row dropped');
+  assert.equal(r.route.domestic, true);
 });
 
 test('router: status, errors, POST-only drive, rate limit', async () => {
