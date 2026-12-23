@@ -251,7 +251,11 @@
   function resolveAirportInput(el) {
     var v = el.value.trim();
     if (!v) return null;
-    var opts = Array.prototype.slice.call(document.querySelectorAll('#' + el.dataset.ac + ' option')).map(function (o) { return o.value; });
+    var dl = document.getElementById(el.dataset.ac);
+    // Suggestions left over from an earlier entry must never replace what was typed now
+    // (typing JFK quickly after a DEL search used to turn JFK back into DEL).
+    var fresh = dl && (dl.dataset.term || '').toLowerCase() === v.toLowerCase();
+    var opts = fresh ? Array.prototype.slice.call(dl.querySelectorAll('option')).map(function (o) { return o.value; }) : [];
     var up = v.toUpperCase();
     var next = opts.indexOf(up) >= 0 ? up : opts.length ? opts[0] : (/^[A-Za-z]{3}$/.test(v) ? up : null);
     if (next === null || next === v) return null;
@@ -573,6 +577,8 @@
     if (!dl || q.length < 2) return;
     acTimers[id] = setTimeout(function () {
       API.airports(q).then(function (r) {
+        if (el.value.trim() !== q) return; // the traveler has typed more since
+        dl.dataset.term = q;
         dl.innerHTML = r.results.map(function (p) {
           var label = p.name + (p.city && p.city !== p.name ? ', ' + p.city : '') + (p.country ? ', ' + p.country : '') + (p.type === 'city' ? ' (all airports)' : '');
           return '<option value="' + esc(p.code) + '" label="' + esc(label) + '">' + esc(label) + '</option>';
@@ -616,7 +622,7 @@
     var html = '<div class="fare-results">';
     if (r.mode === 'demo') html += '<p><span class="badge">Demo data</span> ' + esc(r.note || '') + '</p>';
     html += '<ul>' + r.results.slice(0, 5).map(function (f, i) {
-      var meta = [f.flightNumber || f.airline, f.transfers === 0 ? 'nonstop' : f.transfers + ' stop' + (f.transfers > 1 ? 's' : ''),
+      var meta = [(f.airlineName && f.airlineName !== f.airline ? f.airlineName + ' ' : '') + (f.flightNumber || f.airline), f.transfers === 0 ? 'nonstop' : f.transfers + ' stop' + (f.transfers > 1 ? 's' : ''),
         f.durationMin ? dur(f.durationMin) : '', f.departureAt ? f.departureAt.slice(0, 10) : '', f.originAirport + '→' + f.destinationAirport].filter(Boolean).join(' · ');
       return '<li><div><b>' + fmtIn(f.price, f.currency) + '</b> <span class="muted small">per traveler</span><br><span class="meta">' + esc(meta) + '</span></div>' +
         '<div class="acts"><button type="button" class="btn primary small" data-action="use-fare" data-q="' + k + '" data-i="' + i + '">Use</button>' +
@@ -1148,13 +1154,17 @@
     n.textContent = 'Converting your amounts to ' + next + ' at today\'s rate…';
     factor(prev, next).then(function (f) {
       var r = fxRate;
+      var before = JSON.stringify({ quotes: state.quotes, budget: state.trip.budget, vot: state.trip.valueOfTimePerHour });
       convertAmounts(f);
       applyCurrency(next);
       n.hidden = false;
       n.innerHTML = '<span>Converted your amounts from ' + prev + ' to ' + next + ' at 1 ' + prev + ' = ' + (f >= 1 ? f.toFixed(2) : f.toFixed(5)) + ' ' + next +
         ' (' + esc(r.source) + ', ' + esc(r.date) + ').</span><button type="button" class="btn ghost small" data-fx="undo">Undo</button>';
       n.querySelector('[data-fx="undo"]').onclick = function () {
-        convertAmounts(1 / f);
+        // Put back the exact amounts, not a round trip through the rate (₹4,980 must not come back as ₹4,959).
+        var b = JSON.parse(before);
+        state.quotes = b.quotes; state.trip.budget = b.budget; state.trip.valueOfTimePerHour = b.vot;
+        rideNotes = { A: [], B: [] };
         applyCurrency(prev);
         n.hidden = true;
       };

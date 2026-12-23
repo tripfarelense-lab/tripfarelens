@@ -252,7 +252,7 @@ function demoOffers({ origin, destination, depart, ret = '', currency = 'USD', d
 function demoFares({ origin, destination, date, currency }) {
   const depart = date && date.length === 10 ? date : (date || new Date().toISOString().slice(0, 7)) + '-15';
   const { offers, route } = demoOffers({ origin, destination, depart, currency, count: 5, spreadDays: false });
-  return { results: offers.map(({ airlineName, returnAt, returnTransfers, via, durationToMin, durationBackMin, sameDay, ...o }) => o), route };
+  return { results: offers.map(({ returnAt, returnTransfers, via, durationToMin, durationBackMin, sameDay, ...o }) => o), route };
 }
 
 function demoSearch({ origin, destination, depart, ret, currency, direct }) {
@@ -398,6 +398,7 @@ export async function fares({ origin, destination, date, currency = 'USD', direc
     rows = await query(date.slice(0, 7));
     if (rows.length) note = 'No recent prices for that exact day, so these are the lowest recent prices for the month. ' + note;
   }
+  const names = await airlineNames().catch(() => ({}));
   const results = rows.map((r) => {
     let bookingUrl = null;
     if (r.link) {
@@ -408,6 +409,7 @@ export async function fares({ origin, destination, date, currency = 'USD', direc
       price: Number(r.price),
       currency,
       airline: r.airline || '',
+      airlineName: names[r.airline] || r.airline || '',
       flightNumber: r.flight_number ? `${r.airline || ''}${r.flight_number}` : '',
       departureAt: r.departure_at || '',
       transfers: Number(r.transfers ?? 0),
