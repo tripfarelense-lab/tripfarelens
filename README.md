@@ -34,6 +34,13 @@ git push                    # pushes to your branch
 
 The other person reviews, and whoever is ready clicks **Merge**. After a merge, both run `git pull origin main` on their own branch.
 
+### Hosting lives on Alok's fork
+
+The live site deploys from **AlokSinha506/tripfarelens** (Alok's fork, `main`). The two copies stay in step like this:
+
+- **Alok's fork → this repo:** `.github/workflows/sync-from-alok-fork.yml` checks his fork every hour (or run it by hand from the Actions tab). New commits there fast-forward this repo's `main`. If both sides changed, it opens a "Sync from Alok's fork" pull request instead. It needs the `ALOK_FORK_TOKEN` secret described at the top of that file.
+- **This repo → Alok's fork:** after a pull request is merged into `main` here, Alok clicks **Sync fork → Update branch** on his fork's page so the live site picks it up.
+
 ## How a traveler uses it
 
 1. **Search**: enter From/To (type a city, pick the airport), dates, travelers and bags, then press **Search flights**.
