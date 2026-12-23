@@ -64,7 +64,7 @@ test('fares: live Travelpayouts call, token in header, marker on link, month fal
   assert.deepEqual(r.route, { originCountry: 'US', destinationCountry: 'IN', domestic: false });
   assert.match(r.note, /exact day/);
   assert.deepEqual(r.results[0], {
-    price: 612, currency: 'USD', airline: 'AI', flightNumber: 'AI102', departureAt: '2027-03-14T21:05:00-04:00', transfers: 0,
+    price: 612, currency: 'USD', airline: 'AI', airlineName: 'Air India', flightNumber: 'AI102', departureAt: '2027-03-14T21:05:00-04:00', transfers: 0,
     durationMin: 845, originAirport: 'JFK', destinationAirport: 'DEL', bookingUrl: 'https://www.aviasales.com/search/NYC1403DEL1?t=abc&marker=12345'
   });
   assert.equal(r.affiliate, true);
