@@ -280,6 +280,17 @@ function demoSearch({ origin, destination, depart, ret, currency, direct }) {
   };
 }
 
+/**
+ * The Travelpayouts marker is the numeric partner ID. It goes into public booking links,
+ * so anything else (such as an API token pasted into the wrong setting) is never used.
+ */
+export function affiliateMarker() {
+  const m = String(env('TRAVELPAYOUTS_MARKER') || '').trim();
+  if (/^\d{3,12}$/.test(m)) return m;
+  if (m && !affiliateMarker.warned) { affiliateMarker.warned = true; console.warn('TRAVELPAYOUTS_MARKER must be your numeric partner ID; ignoring it.'); }
+  return '';
+}
+
 // --------------------------------------------------------------- handlers
 
 export async function airports(q) {
@@ -378,7 +389,7 @@ export async function fares({ origin, destination, date, currency = 'USD', direc
   }
   const route = await routeInfo(origin, destination);
   const market = pickMarket(route, currency);
-  const marker = env('TRAVELPAYOUTS_MARKER');
+  const marker = affiliateMarker();
   const query = async (departureAt) => {
     const p = new URLSearchParams({
       origin, destination, currency: currency.toLowerCase(), market,
@@ -490,7 +501,7 @@ export async function search({ origin, destination, depart, ret = '', currency =
 
   const route = await routeInfo(origin, destination);
   const market = pickMarket(route, currency);
-  const marker = env('TRAVELPAYOUTS_MARKER');
+  const marker = affiliateMarker();
   const headers = { 'X-Access-Token': token };
   const base = { origin, destination, currency: currency.toLowerCase(), market, direct: direct ? 'true' : 'false' };
   const call = (path, params, ttl = 3600e3) => {
@@ -662,7 +673,7 @@ export function status() {
     fx: isDemo() ? 'demo' : 'live',
     drive: isDemo() ? 'demo' : 'live',
     delays: env('AERODATABOX_RAPIDAPI_KEY') && !isDemo() ? 'live' : demoAllowed() ? 'demo' : 'off',
-    affiliate: !!env('TRAVELPAYOUTS_MARKER')
+    affiliate: !!affiliateMarker()
   };
 }
 
