@@ -1011,10 +1011,13 @@
   function delayNoteHtml(c) {
     var s = c.delayStats;
     if (!s) return '';
-    var parts = [esc(s.flight) + ' history: typical (median) arrival delay ' + s.medianDelayMin + ' min'];
-    if (s.p80Min != null) parts.push('8 in 10 flights arrive within ' + s.p80Min + ' min of schedule');
+    var dep = s.basis === 'departure';
+    var late = function (m) { return m <= 0 ? 'on time or early' : m + ' min late'; };
+    var parts = [esc(s.flight) + ' history: typically ' + late(s.medianDelayMin) + (dep ? ' leaving' : ' arriving')];
+    if (s.p80Min != null) parts.push('8 in 10 flights ' + (dep ? 'leave' : 'arrive') + ' ' + (s.p80Min <= 0 ? 'on time or early' : 'within ' + s.p80Min + ' min of schedule'));
     if (s.numFlights) parts.push(s.numFlights + ' flights tracked');
-    return (s.mode === 'demo' ? '<span class="badge">Demo data</span> ' : '') + parts.join(' · ') + '. The matching delay scenario is highlighted in the simulator.';
+    var extra = dep ? ' No arrival history exists for this flight, so departure delays are used instead.' : '';
+    return (s.mode === 'demo' ? '<span class="badge">Sample data</span> ' : '') + parts.join(' · ') + '.' + extra + ' The matching delay scenario is highlighted in the simulator.';
   }
 
   function checkDelay(k, i, btn) {
@@ -1026,7 +1029,7 @@
     note.textContent = 'Looking up delay history for ' + flight + '…';
     API.delays(flight).then(function (r) {
       if (r.mode === 'off') { note.textContent = r.note; return; }
-      c.delayStats = { flight: r.flight, medianDelayMin: r.medianDelayMin, p80Min: r.p80Min, p90Min: r.p90Min, numFlights: r.numFlights, mode: r.mode };
+      c.delayStats = { flight: r.flight, medianDelayMin: r.medianDelayMin, p80Min: r.p80Min, p90Min: r.p90Min, numFlights: r.numFlights, mode: r.mode, basis: r.basis || 'arrival' };
       note.innerHTML = delayNoteHtml(c);
       renderResults();
       save();

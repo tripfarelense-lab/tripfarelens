@@ -622,26 +622,41 @@ function parseSpan(s) {
   return Math.round(m[1] ? -min : min);
 }
 
-/** Pull arrival-delay stats out of an AeroDataBox response (format varies; parsed defensively). */
+/**
+ * Pull delay stats out of an AeroDataBox "flight delays by flight number" response:
+ * { number, origins: [...], destinations: [...] }, one entry per airport and season.
+ * Arrival delays (destinations) are what matter for a connection; departure delays
+ * (origins) are only used when no arrival history exists, and are labelled as such.
+ * Within a list the most recent season wins.
+ */
 export function parseDelayStats(data) {
-  const pick = (x) => (Array.isArray(x) ? x : x ? [x] : []);
-  let list = [];
-  if (Array.isArray(data)) data.forEach((d) => { list = list.concat(pick(d.destinations), pick(d.arrival)); if (d.medianDelay) list.push(d); });
-  else if (data) list = list.concat(pick(data.destinations), pick(data.arrival), data.medianDelay ? [data] : []);
-  if (!list.length && data && Array.isArray(data.origins)) list = data.origins;
-  const best = list.filter((s) => s && s.medianDelay).sort((a, b) => (b.numConsideredFlights || 0) - (a.numConsideredFlights || 0))[0];
+  const arr = (x) => (Array.isArray(x) ? x : x ? [x] : []);
+  let arrivals = [], departures = [];
+  for (const d of arr(data)) {
+    if (!d || typeof d !== 'object') continue;
+    arrivals = arrivals.concat(arr(d.destinations), arr(d.arrival));
+    departures = departures.concat(arr(d.origins), arr(d.departure));
+    if (d.medianDelay && !d.destinations && !d.origins) arrivals.push(d);
+  }
+  const usable = (l) => l.filter((s) => s && s.medianDelay != null && parseSpan(s.medianDelay) !== null);
+  const latest = (l) => l.sort((a, b) => String(b.toUtc || '').localeCompare(String(a.toUtc || '')) || (b.numConsideredFlights || 0) - (a.numConsideredFlights || 0))[0];
+  let basis = 'arrival';
+  let best = latest(usable(arrivals));
+  if (!best) { best = latest(usable(departures)); basis = 'departure'; }
   if (!best) return null;
   const pct = (target) => {
-    const arr = Array.isArray(best.delayPercentiles) ? best.delayPercentiles : [];
-    const hit = arr.find((p) => Number(p.percentile ?? p.percentage) === target);
+    const list = Array.isArray(best.delayPercentiles) ? best.delayPercentiles : [];
+    const hit = list.find((p) => Number(p.percentile ?? p.percentage) === target);
     return hit ? parseSpan(hit.delay ?? hit.value) : null;
   };
   return {
+    basis,
     medianDelayMin: parseSpan(best.medianDelay),
     p80Min: pct(80),
     p90Min: pct(90),
     numFlights: best.numConsideredFlights || null,
-    airport: best.airportIcao || ''
+    airport: best.airportIcao || '',
+    periodTo: best.toUtc ? String(best.toUtc).slice(0, 10) : ''
   };
 }
 
@@ -654,14 +669,18 @@ export async function delays({ flight }) {
     return { mode: 'demo', flight, ...DEMO_DELAY, note: 'Sample statistics for testing only. Add AERODATABOX_RAPIDAPI_KEY for real delay history.' };
   }
   const stats = await cached('dl:' + flight, 24 * 3600e3, async () => {
+    // This statistics endpoint is slow on a cold cache, so it gets more time than the others.
     const data = await fetchJson(`https://aerodatabox.p.rapidapi.com/flights/${encodeURIComponent(flight)}/delays`, {
-      headers: { 'X-RapidAPI-Key': key, 'X-RapidAPI-Host': 'aerodatabox.p.rapidapi.com' }
+      headers: { 'X-RapidAPI-Key': key, 'X-RapidAPI-Host': 'aerodatabox.p.rapidapi.com' }, timeoutMs: 20000
     });
     const s = parseDelayStats(data);
     if (!s || s.medianDelayMin === null) throw new ApiError(404, `No recent delay history for ${flight}. Statistics exist only for flights tracked in the last 90 days.`);
     return s;
   });
-  return { mode: 'live', flight, ...stats, note: 'Based on tracked flights in the last 90 days (AeroDataBox).' };
+  const note = stats.basis === 'arrival'
+    ? 'Arrival delays of tracked flights over about 90 days (AeroDataBox).'
+    : 'No arrival history for this flight, so these are its departure delays over about 90 days. Arrival delays are usually similar or a little shorter (AeroDataBox).';
+  return { mode: 'live', flight, ...stats, note };
 }
 
 export function status() {
