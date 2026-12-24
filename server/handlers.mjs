@@ -627,7 +627,7 @@ function parseSpan(s) {
  * { number, origins: [...], destinations: [...] }, one entry per airport and season.
  * Arrival delays (destinations) are what matter for a connection; departure delays
  * (origins) are only used when no arrival history exists, and are labelled as such.
- * Within a list the most recent season wins.
+ * Within a list the most recent season with enough flights wins.
  */
 export function parseDelayStats(data) {
   const arr = (x) => (Array.isArray(x) ? x : x ? [x] : []);
@@ -639,7 +639,12 @@ export function parseDelayStats(data) {
     if (d.medianDelay && !d.destinations && !d.origins) arrivals.push(d);
   }
   const usable = (l) => l.filter((s) => s && s.medianDelay != null && parseSpan(s.medianDelay) !== null);
-  const latest = (l) => l.sort((a, b) => String(b.toUtc || '').localeCompare(String(a.toUtc || '')) || (b.numConsideredFlights || 0) - (a.numConsideredFlights || 0))[0];
+  // Newest season first, but a season with too few flights (one that has just started) is a
+  // weak sample, so prefer the newest one with at least 20 flights when there is one.
+  const latest = (l) => {
+    const sorted = l.sort((a, b) => String(b.toUtc || '').localeCompare(String(a.toUtc || '')) || (b.numConsideredFlights || 0) - (a.numConsideredFlights || 0));
+    return sorted.find((x) => (x.numConsideredFlights || 0) >= 20) || sorted[0];
+  };
   let basis = 'arrival';
   let best = latest(usable(arrivals));
   if (!best) { best = latest(usable(departures)); basis = 'departure'; }
