@@ -143,6 +143,11 @@ test('delays: AeroDataBox parsing (defensive)', async () => {
   d = H.parseDelayStats({ number: 'EK 510', origins: real.origins, destinations: [] });
   assert.deepEqual([d.basis, d.airport, d.medianDelayMin], ['departure', 'VIDP', 20]);
   assert.equal(H.parseDelayStats({ number: 'X', origins: [], destinations: [] }), null);
+  // A season that has only just started (7 flights) gives way to the previous full season.
+  d = H.parseDelayStats({ destinations: [season('KJFK', '2026-12-23 10:00', '00:05:00', '00:20:00', 7), season('KJFK', '2026-10-01 10:00', '00:12:00', '00:35:00', 88)] });
+  assert.deepEqual([d.medianDelayMin, d.numFlights], [12, 88]);
+  d = H.parseDelayStats({ destinations: [season('KJFK', '2026-12-23 10:00', '00:05:00', '00:20:00', 7)] });
+  assert.equal(d.numFlights, 7, 'the only season is still used');
   assert.equal(H.parseDelayStats({}), null);
   await assert.rejects(H.delays({ flight: 'hello world' }), /flight number/);
 });
