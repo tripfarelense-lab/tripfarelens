@@ -132,6 +132,17 @@ test('delays: AeroDataBox parsing (defensive)', async () => {
   assert.equal(r.airport, 'OTHH');
   assert.equal(calls[0].headers['X-RapidAPI-Key'], 'k');
   assert.equal(H.parseDelayStats({ medianDelay: '-00:05:00', numConsideredFlights: 3 }).medianDelayMin, -5);
+  // Real response shape: arrival history wins over departure history, and the most recent season wins.
+  const season = (icao, to, median, p80, n) => ({ airportIcao: icao, toUtc: to, medianDelay: median, numConsideredFlights: n,
+    delayPercentiles: [{ percentile: 80, delay: p80 }, { percentile: 90, delay: '01:00:00' }] });
+  const real = { number: 'EK 510',
+    origins: [season('VIDP', '2026-12-20 10:00', '00:20:00', '00:40:00', 90)],
+    destinations: [season('OMDB', '2026-09-01 10:00', '00:30:00', '00:50:00', 95), season('OMDB', '2026-12-20 10:00', '00:08:00', '00:25:00', 54)] };
+  let d = H.parseDelayStats(real);
+  assert.deepEqual([d.basis, d.airport, d.medianDelayMin, d.p80Min, d.numFlights, d.periodTo], ['arrival', 'OMDB', 8, 25, 54, '2026-12-20']);
+  d = H.parseDelayStats({ number: 'EK 510', origins: real.origins, destinations: [] });
+  assert.deepEqual([d.basis, d.airport, d.medianDelayMin], ['departure', 'VIDP', 20]);
+  assert.equal(H.parseDelayStats({ number: 'X', origins: [], destinations: [] }), null);
   assert.equal(H.parseDelayStats({}), null);
   await assert.rejects(H.delays({ flight: 'hello world' }), /flight number/);
 });
